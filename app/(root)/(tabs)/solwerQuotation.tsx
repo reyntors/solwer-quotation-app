@@ -549,7 +549,11 @@ export default function SolwerQuotation() {
 
             <div class="company-details">
               <h1>SOLWER</h1>
-              <p>Solar Energy Solutions</p>
+              <p>Solar Power Solutions</p>
+              <p>Address: P-5 Yakal Village Brgy. Marcos, Magallanes Agusan del Norte </p>
+              <p>Contact: +63 936 123 6284</p>
+              <p>Email: solarsolwer@gmail.com</p>
+              <p>Facebook: SOLWER</p>
             </div>
           </div>
 

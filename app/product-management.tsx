@@ -16,6 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 const ADMIN_EMAIL = "reyntors2@gmail.com";
 const ADMIN_EMAIL2 = "robinztorculas@gmail.com";
+const ADMIN_EMAIL3 = "romeotorculas60@gmail.com";
 
 const client = new Client()
   .setEndpoint(process.env.EXPO_PUBLIC_APPWRITE_ENDPOINT!)
@@ -50,7 +51,7 @@ const emptyForm: ProductForm = {
 export default function ProductManagement() {
   const { user } = useGlobalContext();
 
-  const isAdmin = [ADMIN_EMAIL, ADMIN_EMAIL2].some(
+  const isAdmin = [ADMIN_EMAIL, ADMIN_EMAIL2, ADMIN_EMAIL3].some(
     (email) => user?.email?.trim().toLowerCase() === email.toLowerCase(),
   );
   const [products, setProducts] = useState<ProductRow[]>([]);

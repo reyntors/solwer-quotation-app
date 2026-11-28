@@ -48,7 +48,10 @@ const SettingsItem = ({
 
 const Profile = () => {
   const { user, refetch } = useGlobalContext();
-  const isAdmin = user?.email?.toLowerCase() === "reyntors2@gmail.com";
+  const isAdmin =
+    user?.email?.toLowerCase() === "reyntors2@gmail.com" ||
+    user?.email?.toLowerCase() === "robinztorculas@gmail.com" ||
+    user?.email?.toLowerCase() === "romeotorculas60@gmail.com";
 
   const handleLogout = async () => {
     const result = await logout();

@@ -64,7 +64,8 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/8da7d6d6-aaad-4bd2-90ec-a8c405bafc11"
+      "url": "https://u.expo.dev/8da7d6d6-aaad-4bd2-90ec-a8c405bafc11",
+      "channel": "production"
     }
   }
 }
