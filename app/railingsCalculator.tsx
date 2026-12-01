@@ -407,47 +407,6 @@ export default function RailingsCalculator({
 
       {calculationResults && (
         <View className="mb-8">
-          {/* Results Header */}
-          <View className="bg-green-800 rounded-3xl p-5 mb-5">
-            <View className="flex-row justify-between items-start">
-              <View className="flex-1">
-                <Text className="text-green-200 text-xs font-bold tracking-widest">
-                  SOLWER • CALCULATION SUMMARY
-                </Text>
-                <Text className="text-white text-2xl font-extrabold mt-2">
-                  Accessories
-                </Text>
-                <Text className="text-green-100 text-sm mt-1">
-                  Your solar installation requirements
-                </Text>
-              </View>
-
-              <View className="bg-white/15 rounded-2xl w-12 h-12 items-center justify-center">
-                <Text className="text-2xl">☀</Text>
-              </View>
-            </View>
-
-            <View className="h-px bg-green-600 my-5" />
-
-            <View className="flex-row justify-between">
-              <View>
-                <Text className="text-green-200 text-xs">Total Railings</Text>
-                <Text className="text-white text-3xl font-extrabold mt-1">
-                  {calculationResults.finalRailings}
-                </Text>
-                <Text className="text-green-200 text-xs">pieces</Text>
-              </View>
-
-              <View className="items-end">
-                <Text className="text-green-200 text-xs">Total T Foot</Text>
-                <Text className="text-white text-3xl font-extrabold mt-1">
-                  {calculationResults.superfinaltFoot}
-                </Text>
-                <Text className="text-green-200 text-xs">pieces</Text>
-              </View>
-            </View>
-          </View>
-
           {/* Standard Data */}
           <View className="bg-white rounded-3xl border border-gray-200 p-5 mb-4">
             <View className="flex-row items-center mb-4">
@@ -593,24 +552,6 @@ export default function RailingsCalculator({
                 </View>
               </View>
             ))}
-
-            {/* Total T Foot Note */}
-            <View className="bg-green-50 rounded-2xl p-4 mt-4">
-              <Text className="text-green-800 text-xs font-bold">
-                TOTAL T FOOT REQUIREMENT
-              </Text>
-              <View className="flex-row items-baseline mt-1">
-                <Text className="text-green-900 text-3xl font-extrabold">
-                  {calculationResults.superfinaltFoot}
-                </Text>
-                <Text className="text-green-700 text-sm font-semibold ml-2">
-                  pcs
-                </Text>
-              </View>
-              <Text className="text-green-700 text-xs mt-1">
-                Includes the additional T Foot quantity
-              </Text>
-            </View>
           </View>
         </View>
       )}

@@ -14,6 +14,15 @@ import {
 import { Client, ID, Query, TablesDB } from "react-native-appwrite";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+const MATERIAL_CATEGORIES = [
+  "SOLAR MAIN COMPONENTS",
+  "SOLAR PANEL SETUP",
+  "BATTERY SETUP",
+  "DISTRIBUTION BOX SETUP",
+  "GROUNDING SYSTEM",
+  "MISCELLANEOUS",
+];
+
 const ADMIN_EMAIL = "reyntors2@gmail.com";
 const ADMIN_EMAIL2 = "robinztorculas@gmail.com";
 const ADMIN_EMAIL3 = "romeotorculas60@gmail.com";
@@ -25,6 +34,29 @@ const client = new Client()
 
 const tablesDB = new TablesDB(client);
 
+const SOLAR_SETUPS = [
+  {
+    label: "6.0KW Hybrid Quotation",
+    value: "6.0KW",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!,
+  },
+  {
+    label: "8.0KW Hybrid Quotation",
+    value: "8.0KW",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_8KW_TABLE_ID!,
+  },
+  {
+    label: "12.0KW Hybrid Quotation",
+    value: "12.0KW",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_12KW_TABLE_ID!,
+  },
+  {
+    label: "Custom Quotation",
+    value: "CUSTOM",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_CUSTOM_QUOTATION_TABLE_ID!,
+  },
+] as const;
+
 type ProductRow = {
   $id: string;
   qty: number;
@@ -32,6 +64,7 @@ type ProductRow = {
   description: string;
   price: number;
   totalPrice: number;
+  category?: string;
 };
 
 type ProductForm = {
@@ -39,6 +72,7 @@ type ProductForm = {
   qty: string;
   unit: string;
   price: string;
+  category: string;
 };
 
 const emptyForm: ProductForm = {
@@ -46,10 +80,19 @@ const emptyForm: ProductForm = {
   qty: "1",
   unit: "EA",
   price: "",
+  category: MATERIAL_CATEGORIES[0],
 };
 
 export default function ProductManagement() {
   const { user } = useGlobalContext();
+
+  const [selectedSetup, setSelectedSetup] = useState<
+    "6.0KW" | "8.0KW" | "12.0KW" | "CUSTOM"
+  >("6.0KW");
+
+  const selectedSetupConfig = SOLAR_SETUPS.find(
+    (setup) => setup.value === selectedSetup,
+  )!;
 
   const isAdmin = [ADMIN_EMAIL, ADMIN_EMAIL2, ADMIN_EMAIL3].some(
     (email) => user?.email?.trim().toLowerCase() === email.toLowerCase(),
@@ -73,7 +116,7 @@ export default function ProductManagement() {
       while (true) {
         const response = await tablesDB.listRows({
           databaseId: process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!,
-          tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!,
+          tableId: selectedSetupConfig.tableId,
           queries: [Query.limit(limit), Query.offset(offset)],
         });
 
@@ -101,7 +144,7 @@ export default function ProductManagement() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedSetupConfig.tableId]);
 
   useEffect(() => {
     if (isAdmin) {
@@ -110,6 +153,13 @@ export default function ProductManagement() {
       setLoading(false);
     }
   }, [isAdmin, fetchProducts]);
+
+  useEffect(() => {
+    setSearch("");
+    setEditingProduct(null);
+    setForm(emptyForm);
+    setModalVisible(false);
+  }, [selectedSetup]);
 
   const filteredProducts = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -136,6 +186,7 @@ export default function ProductManagement() {
       qty: String(product.qty ?? 1),
       unit: product.unit || "EA",
       price: String(product.price ?? ""),
+      category: product.category || MATERIAL_CATEGORIES[0],
     });
     setModalVisible(true);
   };
@@ -147,12 +198,14 @@ export default function ProductManagement() {
     const unit = form.unit.trim().toUpperCase();
     const qty = Number(form.qty);
     const price = Number(form.price);
+    const category = form.category;
 
     if (
       !description ||
       !unit ||
       form.qty.trim() === "" ||
-      form.price.trim() === ""
+      form.price.trim() === "" ||
+      !category
     ) {
       Alert.alert("Missing Information", "Please complete all fields.");
       return;
@@ -181,12 +234,13 @@ export default function ProductManagement() {
         unit,
         price,
         totalPrice: qty * price,
+        category,
       };
 
       if (editingProduct) {
         await tablesDB.updateRow({
           databaseId: process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!,
-          tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!,
+          tableId: selectedSetupConfig.tableId,
           rowId: editingProduct.$id,
           data,
         });
@@ -195,7 +249,7 @@ export default function ProductManagement() {
       } else {
         await tablesDB.createRow({
           databaseId: process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!,
-          tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!,
+          tableId: selectedSetupConfig.tableId,
           rowId: ID.unique(),
           data,
         });
@@ -230,8 +284,7 @@ export default function ProductManagement() {
             try {
               await tablesDB.deleteRow({
                 databaseId: process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!,
-                tableId:
-                  process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!,
+                tableId: selectedSetupConfig.tableId,
                 rowId: product.$id,
               });
 
@@ -277,6 +330,40 @@ export default function ProductManagement() {
         </Text>
         <Text className="text-gray-500 mt-1">
           Manage your Solwer quotation products and prices.
+        </Text>
+
+        <Text className="font-rubik-bold text-black-300 mt-5 mb-3">
+          Select Solar Setup
+        </Text>
+
+        <View className="flex-row flex-wrap gap-2">
+          {SOLAR_SETUPS.map((setup) => {
+            const isSelected = selectedSetup === setup.value;
+
+            return (
+              <TouchableOpacity
+                key={setup.value}
+                onPress={() => setSelectedSetup(setup.value)}
+                className={`flex-1 min-w-[30%] rounded-xl border p-3 ${
+                  isSelected
+                    ? "bg-primary-300 border-primary-300"
+                    : "bg-white border-gray-300"
+                }`}
+              >
+                <Text
+                  className={`text-center font-rubik-bold ${
+                    isSelected ? "text-white" : "text-gray-700"
+                  }`}
+                >
+                  {setup.value}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <Text className="text-gray-500 mt-3">
+          Managing: {selectedSetupConfig.label}
         </Text>
 
         <TextInput
@@ -387,6 +474,38 @@ export default function ProductManagement() {
                 placeholder="Product description"
                 className="border border-gray-300 rounded-lg px-3 py-3 mb-4"
               />
+
+              <Text className="font-rubik-medium mb-2">Category</Text>
+
+              <View className="border border-gray-300 rounded-lg mb-4 overflow-hidden">
+                {MATERIAL_CATEGORIES.map((category) => {
+                  const selected = form.category === category;
+
+                  return (
+                    <TouchableOpacity
+                      key={category}
+                      onPress={() =>
+                        setForm((current) => ({
+                          ...current,
+                          category,
+                        }))
+                      }
+                      className={`px-3 py-3 border-b border-gray-200 ${
+                        selected ? "bg-primary-300" : "bg-white"
+                      }`}
+                    >
+                      <Text
+                        className={`font-rubik-medium ${
+                          selected ? "text-white" : "text-gray-700"
+                        }`}
+                      >
+                        {selected ? "✓  " : ""}
+                        {category}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
 
               <Text className="font-rubik-medium mb-2">Quantity</Text>
               <TextInput

@@ -34,7 +34,28 @@ const getCompanyLogoBase64 = async () => {
 };
 
 const DATABASE_ID = process.env.EXPO_PUBLIC_APPWRITE_DATABASE_ID!;
-const TABLE_ID = process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!;
+const SOLAR_SETUPS = [
+  {
+    label: "6.0KW Hybrid Quotation",
+    value: "6.0KW",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_COLLECTION_ID!,
+  },
+  {
+    label: "8.0KW Hybrid Quotation",
+    value: "8.0KW",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_8KW_TABLE_ID!,
+  },
+  {
+    label: "12.0KW Hybrid Quotation",
+    value: "12.0KW",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_QUOTATIONS_12KW_TABLE_ID!,
+  },
+  {
+    label: "Custom Quotation",
+    value: "CUSTOM",
+    tableId: process.env.EXPO_PUBLIC_APPWRITE_CUSTOM_QUOTATION_TABLE_ID!,
+  },
+] as const;
 
 const endpoint = process.env.EXPO_PUBLIC_APPWRITE_ENDPOINT!;
 const projectId = process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID!;
@@ -47,13 +68,16 @@ type ProductRow = {
   description: string;
   price: number;
   totalPrice: number;
+  category: string;
 };
 
 type QuotationItem = {
+  id: string;
   description: string;
   qty: number;
   unit: string;
   price: number;
+  category: string;
 };
 
 const accessoriesClient = new Client()
@@ -90,6 +114,34 @@ const escapeHtml = (value: string) =>
 export default function SolwerQuotation() {
   const { user } = useGlobalContext();
 
+  const [showAdditionalCostDetails, setShowAdditionalCostDetails] =
+    useState(true);
+
+  const [selectedSetup, setSelectedSetup] = useState<
+    "6.0KW" | "8.0KW" | "12.0KW" | "CUSTOM"
+  >("6.0KW");
+
+  const selectedSetupConfig = SOLAR_SETUPS.find(
+    (setup) => setup.value === selectedSetup,
+  )!;
+
+  // Items are included by default.
+  // Only unchecked product IDs are stored here.
+  const [excludedItemIds, setExcludedItemIds] = useState<string[]>([]);
+
+  // Warranty details
+  const [inverterWarranty, setInverterWarranty] = useState("3 years");
+  const [batteryWarranty, setBatteryWarranty] = useState("3 years");
+  const [workmanshipWarranty, setWorkmanshipWarranty] = useState("1 year");
+
+  const toggleQuotationItem = (itemId: string) => {
+    setExcludedItemIds((previous) =>
+      previous.includes(itemId)
+        ? previous.filter((id) => id !== itemId)
+        : [...previous, itemId],
+    );
+  };
+
   const calculateManpowerTotal1 = (row: string[]) => {
     if (row[0]?.toLowerCase().includes("overtime budget")) {
       return row[4] || "";
@@ -107,10 +159,10 @@ export default function SolwerQuotation() {
   const [laborPercentage, setLaborPercentage] = useState("40");
 
   const [miscellaneousRows, setMiscellaneousRows] = useState([
-    { description: "Manpower Cost", amount: "" },
-    { description: "Shipping Expense", amount: "" },
-    { description: "Workmanship", amount: "" },
-    { description: "Build Apparatus", amount: "" },
+    { description: "Manpower Cost", amount: "", included: true },
+    { description: "Shipping Expense", amount: "", included: true },
+    { description: "Workmanship", amount: "", included: true },
+    { description: "Build Apparatus", amount: "", included: true },
   ]);
 
   const [manpowerRows, setManpowerRows] = useState([
@@ -233,7 +285,7 @@ export default function SolwerQuotation() {
       while (true) {
         const productResponse = await tablesDB.listRows({
           databaseId: DATABASE_ID,
-          tableId: TABLE_ID,
+          tableId: selectedSetupConfig.tableId,
           queries: [Query.limit(limit), Query.offset(offset)],
         });
 
@@ -278,44 +330,94 @@ export default function SolwerQuotation() {
     } finally {
       setLoading(false);
     }
-  }, [user?.$id]);
+  }, [user?.$id, selectedSetupConfig.tableId]);
 
   useEffect(() => {
     fetchQuotationData();
   }, [fetchQuotationData]);
 
+  useEffect(() => {
+    setExcludedItemIds([]);
+    setShowAllQuotationItems(false);
+  }, [selectedSetup]);
+
   // Use the latest railing calculator quantities
   const quotationItems = useMemo<QuotationItem[]>(() => {
-    return products.map((product) => {
-      let quantity = Number(product.qty) || 0;
-
-      return {
-        description: product.description,
-        qty: quantity,
-        unit: product.unit,
-        price: Number(product.price) || 0,
-      };
-    });
+    return products.map((product) => ({
+      id: product.$id,
+      description: product.description,
+      qty: Number(product.qty) || 0,
+      unit: product.unit,
+      price: Number(product.price) || 0,
+      category: product.category || "UNCATEGORIZED",
+    }));
   }, [products, railingsData]);
 
-  const subtotal = quotationItems.reduce(
+  const selectedQuotationItems = quotationItems.filter(
+    (item) => !excludedItemIds.includes(item.id),
+  );
+
+  const subtotal = selectedQuotationItems.reduce(
     (sum, item) => sum + item.qty * item.price,
     0,
   );
+
+  // Always prioritize the inverter as the first product.
+  const prioritizeInverter = (items: QuotationItem[]) => {
+    return [...items].sort((a, b) => {
+      const aIsInverter = a.description.toLowerCase().includes("inverter");
+      const bIsInverter = b.description.toLowerCase().includes("inverter");
+
+      if (aIsInverter && !bIsInverter) return -1;
+      if (!aIsInverter && bIsInverter) return 1;
+
+      return 0;
+    });
+  };
+
+  const prioritizedQuotationItems = prioritizeInverter(quotationItems);
   const [showAllQuotationItems, setShowAllQuotationItems] = useState(false);
 
+  const sortedQuotationItems = useMemo(
+    () =>
+      prioritizeInverter(quotationItems).sort((a, b) => {
+        const aIsInverter = a.description.toLowerCase().includes("inverter");
+        const bIsInverter = b.description.toLowerCase().includes("inverter");
+
+        if (aIsInverter && !bIsInverter) return -1;
+        if (!aIsInverter && bIsInverter) return 1;
+
+        return Number(b.price) - Number(a.price);
+      }),
+    [quotationItems],
+  );
+
   const visibleQuotationItems = showAllQuotationItems
-    ? quotationItems
-    : quotationItems.slice(0, 3);
+    ? sortedQuotationItems
+    : sortedQuotationItems.slice(0, 3);
 
   // const shipping = Math.max(0, Number(shippingFee) || 0);
   const grandTotal = subtotal;
 
+  const MATERIAL_CATEGORIES = [
+    "SOLAR MAIN COMPONENTS",
+    "SOLAR PANEL SETUP",
+    "BATTERY SETUP",
+    "DISTRIBUTION BOX SETUP",
+    "GROUNDING SYSTEM",
+    "MISCELLANEOUS",
+  ];
+
+  const getAmount = (value: string) => {
+    const parsed = Number(value.replace(/,/g, ""));
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
   const handleGeneratePDF = async () => {
-    if (quotationItems.length === 0) {
+    if (selectedQuotationItems.length === 0) {
       Alert.alert(
-        "No Products",
-        "Please add products in Product Management first.",
+        "No Selected Products",
+        "Please check at least one product before generating the PDF.",
       );
       return;
     }
@@ -336,18 +438,89 @@ export default function SolwerQuotation() {
         day: "numeric",
       });
 
-      const htmlItems = quotationItems
+      const categoryOrder = [
+        "SOLAR MAIN COMPONENTS",
+        "SOLAR PANEL SETUP",
+        "BATTERY SETUP",
+        "DISTRIBUTION BOX SETUP",
+        "GROUNDING SYSTEM",
+        "MISCELLANEOUS",
+        "UNCATEGORIZED",
+      ];
+
+      const groupedItems = categoryOrder
+        .map((category) => ({
+          category,
+          items: prioritizeInverter(
+            selectedQuotationItems.filter((item) => item.category === category),
+          ).sort((a, b) => {
+            const aIsInverter = a.description
+              .toLowerCase()
+              .includes("inverter");
+            const bIsInverter = b.description
+              .toLowerCase()
+              .includes("inverter");
+
+            if (aIsInverter && !bIsInverter) return -1;
+            if (!aIsInverter && bIsInverter) return 1;
+
+            return Number(b.price) - Number(a.price);
+          }),
+        }))
+        .filter((group) => group.items.length > 0);
+
+      const htmlItems = groupedItems
+        .map((group) => {
+          const categoryTotal = group.items.reduce(
+            (sum, item) => sum + item.qty * item.price,
+            0,
+          );
+
+          const rows = group.items
+            .map(
+              (item) => `
+          <tr>
+            <td class="center">${item.qty}</td>
+            <td class="center">${escapeHtml(item.unit)}</td>
+            <td>${escapeHtml(item.description)}</td>
+            <td class="number">${formatCurrency(item.price)}</td>
+            <td class="number">${formatCurrency(item.qty * item.price)}</td>
+          </tr>
+        `,
+            )
+            .join("");
+
+          return `
+      <tr class="category-row">
+        <td colspan="5">${escapeHtml(group.category)}</td>
+      </tr>
+
+      ${rows}
+
+      <tr class="subtotal-row">
+        <td colspan="3"></td>
+        <td class="number">TOTAL</td>
+        <td class="number">${formatCurrency(categoryTotal)}</td>
+      </tr>
+    `;
+        })
+        .join("");
+
+      // Include ONLY checked miscellaneous expenses in the PDF.
+      const includedMiscellaneousRows = miscellaneousRows.filter(
+        (item) => item.included,
+      );
+
+      const htmlMiscellaneous = includedMiscellaneousRows
         .map(
-          (item, index) => `
-            <tr>
-              <td class="center">${index + 1}</td>
-              <td>${escapeHtml(item.description)}</td>
-              <td class="center">${item.qty}</td>
-              <td class="center">${escapeHtml(item.unit)}</td>
-              <td class="number">${formatCurrency(item.price)}</td>
-              <td class="number">${formatCurrency(item.qty * item.price)}</td>
-            </tr>
-          `,
+          (item) => `
+      <tr>
+        <td>${escapeHtml(item.description || "Unnamed Expense")}</td>
+        <td class="number">
+          ${formatCurrency(getAmount(item.amount || ""))}
+        </td>
+      </tr>
+    `,
         )
         .join("");
 
@@ -515,29 +688,123 @@ export default function SolwerQuotation() {
             }
 
             .company-header {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  margin-bottom: 25px;
-  padding-bottom: 15px;
-  border-bottom: 2px solid #222;
+              display: flex;
+              align-items: center;
+              gap: 15px;
+              margin-bottom: 25px;
+              padding-bottom: 15px;
+              border-bottom: 2px solid #222;
+            }
+
+            .company-logo {
+              width: 100px;
+              height: 80px;
+              object-fit: contain;
+            }
+
+            .company-details h1 {
+              margin: 0;
+              font-size: 25px;
+              font-weight: bold;
+            }
+
+            .company-details p {
+              margin: 4px 0 0;
+              font-size: 11px;
+            }
+
+            .total-warranty-container {
+              display: flex;
+              justify-content: space-between;
+              align-items: flex-start;
+              gap: 15px;
+              margin-top: 18px;
+            }
+
+            .warranty-box {
+              width: 48%;
+              border: 1px solid #ddd;
+              padding: 10px;
+              box-sizing: border-box;
+            }
+
+            .warranty-title {
+              color: #16834a;
+              font-size: 11px;
+              font-weight: bold;
+              margin-bottom: 8px;
+            }
+
+            .warranty-row {
+              font-size: 10px;
+              margin-bottom: 6px;
+            }
+
+            .summary {
+              width: 48%;
+              margin: 0;
+              border-collapse: collapse;
+            }
+
+            .summary td {
+              padding: 7px;
+            }
+
+            .category-row td {
+  background: #e8f3ec;
+  color: #126b3d;
+  font-weight: bold;
+  font-size: 11px;
+  padding: 10px 7px;
+  border-top: 2px solid #16834a;
 }
 
-.company-logo {
-  width: 100px;
-  height: 80px;
-  object-fit: contain;
+.subtotal-row td {
+  background: #f3f4f3;
+  font-weight: bold;
+  color: #222;
+  border-bottom: 2px solid #ddd;
 }
 
-.company-details h1 {
-  margin: 0;
-  font-size: 25px;
+.misc-table {
+  margin-top: 10px;
+  font-size: 10px;
+}
+
+.misc-table th {
+  background: #16834a;
+  color: white;
+}
+
+.included-row {
+  background: #f0f9f3;
+}
+
+.excluded-row {
+  background: #f5f5f5;
+  color: #888;
+}
+
+.status {
+  font-size: 15px;
   font-weight: bold;
 }
 
-.company-details p {
-  margin: 4px 0 0;
-  font-size: 11px;
+.included-label {
+  color: #16834a;
+  font-weight: bold;
+}
+
+.excluded-label {
+  color: #888;
+  font-weight: bold;
+}
+
+.expense-summary {
+  width: 48%;
+  margin-left: auto;
+  margin-top: 10px;
+  border-collapse: collapse;
 }
           </style>
         </head>
@@ -558,7 +825,9 @@ export default function SolwerQuotation() {
           </div>
 
             <div>
-              <div class="quotation-title">QUOTATION</div>
+              <div class="quotation-title">
+  ${escapeHtml(selectedSetup)} HYBRID QUOTATION
+</div>
               <div class="meta">
                 <b>Quotation No:</b> ${quotationNumber}<br />
                 <b>Date:</b> ${quotationDate}
@@ -586,60 +855,104 @@ export default function SolwerQuotation() {
           <div class="section-title">QUOTATION DETAILS</div>
 
           <table>
-            <thead>
-              <tr>
-                <th class="center" style="width:5%">No.</th>
-                <th style="width:39%">Description</th>
-                <th class="center" style="width:9%">Qty</th>
-                <th class="center" style="width:9%">Unit</th>
-                <th class="number" style="width:18%">Unit Price</th>
-                <th class="number" style="width:20%">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${htmlItems}
-            </tbody>
-          </table>
+  <thead>
+    <tr>
+      <th class="center" style="width:10%">QTY.</th>
+      <th class="center" style="width:12%">UNIT</th>
+      <th style="width:38%">DESCRIPTION</th>
+      <th class="number" style="width:20%">UNLISOLAR PRICE</th>
+      <th class="number" style="width:20%">TOTAL PRICE</th>
+    </tr>
+  </thead>
 
-          <table class="summary">
-            <tr>
-              <td>Subtotal</td>
-              <td class="number">${formatCurrency(subtotal)}</td>
-            </tr>
-            
-            <tr class="grand-total">
-              <td>GRAND TOTAL</td>
-              <td class="number">${formatCurrency(grandTotal)}</td>
-            </tr>
-          </table>
+  <tbody>
+    ${htmlItems}
+  </tbody>
+</table>
+<table class="summary">
+  <tr>
+    <td>Subtotal</td>
+    <td class="number">${formatCurrency(subtotal)}</td>
+  </tr>
 
-          
+  <tr class="grand-total">
+    <td>MATERIAL COST</td>
+    <td class="number">${formatCurrency(grandTotal)}</td>
+  </tr>
 
-          <div class="terms">
-            <b>TERMS AND CONDITIONS</b>
-            <p>
-              This quotation is based on the products, quantities, and prices
-              listed above. Any changes to the materials or scope of work may
-              result in an adjusted quotation.
-            </p>
-            <p>
-              Final pricing and installation arrangements are subject to
-              confirmation and approval.
-            </p>
-          </div>
+  ${
+    includedMiscellaneousRows.length > 0
+      ? `
+      
+       
+        <tbody>
+          ${htmlMiscellaneous}
+        </tbody>
+     
+    `
+      : ""
+  }
 
-          <div class="signatures">
-            <div class="signature">
-              Prepared By / Authorized Representative
-            </div>
-            <div class="signature">
-              Customer Approval / Signature
-            </div>
-          </div>
+  <tr class="grand-total">
+    <td>FINAL PROJECT COST</td>
+    <td class="number">${formatCurrency(finalProjectCost)}</td>
+  </tr>
+</table>
 
-          <div class="footer">
-            Thank you for considering SOLWER for your solar energy needs.
-          </div>
+
+
+<div class="total-warranty-container">
+  <div class="warranty-box">
+    <div class="warranty-title">WARRANTY INFORMATION</div>
+
+    <div class="warranty-row">
+      <b>Inverter Warranty:</b>
+      ${escapeHtml(inverterWarranty || "Not specified")}
+    </div>
+
+    <div class="warranty-row">
+      <b>Battery Warranty:</b>
+      ${escapeHtml(batteryWarranty || "Not specified")}
+    </div>
+
+    <div class="warranty-row">
+      <b>Workmanship Warranty:</b>
+      ${escapeHtml(workmanshipWarranty || "Not specified")}
+    </div>
+  </div>
+</div>
+
+<!-- TERMS AND CONDITIONS -->
+<div class="terms">
+  <b>TERMS AND CONDITIONS</b>
+
+  <p>
+    This quotation is based on the products, quantities, and prices
+    listed above. Any changes to the materials or scope of work may
+    result in an adjusted quotation.
+  </p>
+
+  <p>
+    Final pricing and installation arrangements are subject to
+    confirmation and approval.
+  </p>
+</div>
+
+<!-- SIGNATURES -->
+<div class="signatures">
+  <div class="signature">
+    Prepared By / Authorized Representative
+  </div>
+
+  <div class="signature">
+    Customer Approval / Signature
+  </div>
+</div>
+
+<!-- FOOTER -->
+<div class="footer">
+  Thank you for considering SOLWER for your solar power needs.
+</div>
         </body>
         </html>
       `;
@@ -680,25 +993,15 @@ export default function SolwerQuotation() {
     }
   };
 
-  const getAmount = (value: string) => {
-    const parsed = Number(value.replace(/,/g, ""));
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
-
-  const manpowerCost = getAmount(miscellaneousRows[0]?.amount || "");
-  const shippingExpense = getAmount(miscellaneousRows[1]?.amount || "");
-  const workmanship = getAmount(miscellaneousRows[2]?.amount || "");
-  const buildApparatus = getAmount(miscellaneousRows[3]?.amount || "");
-
-  const totalMscCost =
-    manpowerCost + shippingExpense + workmanship + buildApparatus;
+  // Only expenses marked as Included contribute to the total.
+  const totalMscCost = miscellaneousRows.reduce(
+    (total, item) =>
+      item.included ? total + getAmount(item.amount || "") : total,
+    0,
+  );
 
   const laborRate = getAmount(laborPercentage) / 100;
-
   const laborCost = grandTotal * laborRate;
-
-  const profitLimpyu = laborCost - (grandTotal + totalMscCost);
-
   const finalProjectCost = grandTotal + totalMscCost + laborCost;
 
   return (
@@ -714,6 +1017,49 @@ export default function SolwerQuotation() {
         <Text className="text-2xl font-rubik-bold text-center mb-2">
           SOLWER QUOTATION
         </Text>
+        <View className="mb-6 rounded-xl border border-gray-200 bg-gray-50 p-4">
+          <Text className="mb-3 text-lg font-rubik-bold text-black-300">
+            Select Solar Setup
+          </Text>
+
+          {SOLAR_SETUPS.map((setup) => {
+            const isSelected = selectedSetup === setup.value;
+
+            return (
+              <TouchableOpacity
+                key={setup.value}
+                onPress={() => setSelectedSetup(setup.value)}
+                className={`mb-2 rounded-xl border p-4 ${
+                  isSelected
+                    ? "border-green-700 bg-green-50"
+                    : "border-gray-200 bg-white"
+                }`}
+              >
+                <View className="flex-row items-center justify-between">
+                  <Text
+                    className={`font-rubik-bold ${
+                      isSelected ? "text-green-700" : "text-gray-700"
+                    }`}
+                  >
+                    {setup.label}
+                  </Text>
+
+                  <View
+                    className={`h-6 w-6 items-center justify-center rounded-full border ${
+                      isSelected
+                        ? "border-green-700 bg-green-700"
+                        : "border-gray-400 bg-white"
+                    }`}
+                  >
+                    {isSelected && (
+                      <Text className="font-bold text-white">✓</Text>
+                    )}
+                  </View>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         <Text className="text-center text-gray-500 mb-6">
           Product list from Product Management
@@ -764,28 +1110,72 @@ export default function SolwerQuotation() {
           </Text>
         ) : (
           <>
-            {visibleQuotationItems.map((item, index) => (
-              <View
-                key={`${item.description}-${index}`}
-                className="border border-gray-200 rounded-xl p-4 mb-3"
-              >
-                <Text className="font-rubik-bold text-black-300">
-                  {item.description}
-                </Text>
+            {visibleQuotationItems.map((item) => {
+              const isIncluded = !excludedItemIds.includes(item.id);
 
-                <Text className="text-gray-500 mt-2">
-                  Quantity: {item.qty} {item.unit}
-                </Text>
+              return (
+                <View
+                  key={item.id}
+                  className={`border rounded-xl p-4 mb-3 ${
+                    isIncluded
+                      ? "border-green-300 bg-white"
+                      : "border-gray-200 bg-gray-50"
+                  }`}
+                >
+                  <View className="flex-row items-center justify-between">
+                    <View className="flex-1 pr-3">
+                      <Text className="font-rubik-bold text-black-300">
+                        {item.description}
+                      </Text>
+                    </View>
 
-                <Text className="text-gray-500">
-                  Unit Price: {formatCurrency(item.price)}
-                </Text>
+                    <TouchableOpacity
+                      onPress={() => toggleQuotationItem(item.id)}
+                      className="flex-row items-center"
+                      activeOpacity={0.7}
+                    >
+                      <View
+                        className={`w-6 h-6 rounded-md border-2 items-center justify-center ${
+                          isIncluded
+                            ? "bg-green-700 border-green-700"
+                            : "bg-white border-gray-400"
+                        }`}
+                      >
+                        {isIncluded && (
+                          <Text className="text-white font-bold text-sm">
+                            ✓
+                          </Text>
+                        )}
+                      </View>
 
-                <Text className="font-rubik-bold text-green-700 mt-1">
-                  Amount: {formatCurrency(item.qty * item.price)}
-                </Text>
-              </View>
-            ))}
+                      <Text
+                        className={`ml-2 text-xs font-rubik-medium ${
+                          isIncluded ? "text-green-700" : "text-gray-500"
+                        }`}
+                      >
+                        {isIncluded ? "Included" : "Excluded"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text className="text-gray-500 mt-2">
+                    Quantity: {item.qty} {item.unit}
+                  </Text>
+
+                  <Text className="text-gray-500">
+                    Unit Price: {formatCurrency(item.price)}
+                  </Text>
+
+                  <Text
+                    className={`font-rubik-bold mt-1 ${
+                      isIncluded ? "text-green-700" : "text-gray-400"
+                    }`}
+                  >
+                    Amount: {formatCurrency(item.qty * item.price)}
+                  </Text>
+                </View>
+              );
+            })}
 
             {quotationItems.length > 3 && (
               <TouchableOpacity
@@ -804,10 +1194,72 @@ export default function SolwerQuotation() {
           </>
         )}
 
-        <View className="border-t border-gray-200 pt-4 mt-3">
-          <Text className="text-xl font-rubik-bold text-right mt-2">
-            GRAND TOTAL: {formatCurrency(grandTotal)}
+        <View className="mt-5 rounded-xl border border-gray-200 bg-white p-4">
+          <Text className="mb-4 text-lg font-rubik-bold text-green-700">
+            WARRANTY INFORMATION
           </Text>
+
+          <Text className="mb-2 font-rubik-medium">Inverter Warranty</Text>
+          <TextInput
+            value={inverterWarranty}
+            onChangeText={setInverterWarranty}
+            placeholder="Enter inverter warranty"
+            className="mb-3 rounded-lg border border-gray-300 px-3 py-3 text-black"
+          />
+
+          <Text className="mb-2 font-rubik-medium">Battery Warranty</Text>
+          <TextInput
+            value={batteryWarranty}
+            onChangeText={setBatteryWarranty}
+            placeholder="Enter battery warranty"
+            className="mb-3 rounded-lg border border-gray-300 px-3 py-3 text-black"
+          />
+
+          <Text className="mb-2 font-rubik-medium">Workmanship Warranty</Text>
+          <TextInput
+            value={workmanshipWarranty}
+            onChangeText={setWorkmanshipWarranty}
+            placeholder="Enter workmanship warranty"
+            className="rounded-lg border border-gray-300 px-3 py-3 text-black"
+          />
+        </View>
+
+        <View className="mt-5 overflow-hidden rounded-xl border border-gray-200">
+          <View className="flex-row justify-between bg-gray-50 px-4 py-3">
+            <Text className="font-rubik-medium text-gray-700">
+              Material Cost
+            </Text>
+            <Text className="font-rubik-bold text-gray-900">
+              {formatCurrency(grandTotal)}
+            </Text>
+          </View>
+
+          <View className="flex-row justify-between border-t border-gray-200 bg-gray-50 px-4 py-3">
+            <Text className="font-rubik-medium text-gray-700">
+              Miscellaneous Expenses
+            </Text>
+            <Text className="font-rubik-bold text-gray-900">
+              {formatCurrency(totalMscCost)}
+            </Text>
+          </View>
+
+          <View className="flex-row justify-between border-t border-gray-200 bg-gray-50 px-4 py-3">
+            <Text className="font-rubik-medium text-gray-700">
+              Installation Cost ({laborPercentage}%)
+            </Text>
+            <Text className="font-rubik-bold text-gray-900">
+              {formatCurrency(laborCost)}
+            </Text>
+          </View>
+
+          <View className="flex-row justify-between border-t-2 border-green-700 bg-green-700 px-4 py-4">
+            <Text className="flex-1 font-rubik-bold text-white">
+              FINAL PROJECT COST
+            </Text>
+            <Text className="font-rubik-bold text-white">
+              {formatCurrency(finalProjectCost)}
+            </Text>
+          </View>
         </View>
 
         <TouchableOpacity
@@ -834,431 +1286,494 @@ export default function SolwerQuotation() {
           </View>
         </TouchableOpacity>
 
-        <View className="mt-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
-          <View className="bg-gray-800 px-4 py-4">
-            <Text className="text-lg font-rubik-bold text-white">
-              MISCELLANEOUS EXPENSES
-            </Text>
-            <Text className="mt-1 text-xs text-gray-300">
-              Project cost breakdown and computation
-            </Text>
-          </View>
+        <TouchableOpacity
+          onPress={() => setShowAdditionalCostDetails((previous) => !previous)}
+          className="mb-3 flex-row items-center justify-center rounded-xl border border-green-700 bg-white py-3"
+        >
+          <Text className="font-rubik-bold text-green-700">
+            {showAdditionalCostDetails
+              ? "See Less ▲"
+              : "See More Additional Cost ▼"}
+          </Text>
+        </TouchableOpacity>
 
-          <View className="flex-row border-b border-gray-200 bg-gray-100 px-4 py-3">
-            <Text className="flex-1 text-xs font-rubik-bold text-gray-600">
-              DESCRIPTION
-            </Text>
-            <Text className="w-32 text-right text-xs font-rubik-bold text-gray-600">
-              AMOUNT (₱)
-            </Text>
-          </View>
-
-          {miscellaneousRows.map((item, index) => (
-            <View
-              key={index}
-              className="flex-row items-center border-b border-gray-100 px-4 py-2"
-            >
-              <TextInput
-                value={item.description}
-                onChangeText={(value) =>
-                  setMiscellaneousRows((prev) =>
-                    prev.map((row, i) =>
-                      i === index ? { ...row, description: value } : row,
-                    ),
-                  )
-                }
-                placeholder="Description"
-                className="flex-1 py-2 text-sm text-gray-800"
-              />
-
-              <TextInput
-                value={item.amount}
-                onChangeText={(value) =>
-                  setMiscellaneousRows((prev) =>
-                    prev.map((row, i) =>
-                      i === index ? { ...row, amount: value } : row,
-                    ),
-                  )
-                }
-                placeholder="0.00"
-                keyboardType="decimal-pad"
-                className="w-32 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-right text-sm font-rubik-medium text-gray-800"
-              />
-            </View>
-          ))}
-          <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
-            <View className="flex-1">
-              <Text className="text-xs font-rubik-bold text-gray-700">
-                INSTALLATION COST
-              </Text>
-              <Text className="text-xs text-gray-500">
-                ( Grand Total × Percentage)
-              </Text>
-            </View>
-
-            <View className="flex-row items-center">
-              <TextInput
-                value={laborPercentage}
-                onChangeText={setLaborPercentage}
-                keyboardType="decimal-pad"
-                className="w-16 rounded-lg border border-gray-300 bg-white px-2 py-2 text-center text-sm font-rubik-bold"
-              />
-              <Text className="ml-1 font-rubik-bold text-gray-700">%</Text>
-            </View>
-          </View>
-
-          <View className="flex-row gap-2 p-3">
-            <TouchableOpacity
-              onPress={() =>
-                setMiscellaneousRows((prev) => [
-                  ...prev,
-                  { description: "", amount: "" },
-                ])
-              }
-              className="flex-1 rounded-lg bg-green-700 py-3"
-            >
-              <Text className="text-center text-sm font-rubik-bold text-white">
-                + Add Row
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() =>
-                setMiscellaneousRows((prev) =>
-                  prev.length > 4 ? prev.slice(0, -1) : prev,
-                )
-              }
-              className="flex-1 rounded-lg bg-red-600 py-3"
-            >
-              <Text className="text-center text-sm font-rubik-bold text-white">
-                Remove Row
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
-            {[
-              ["TOTAL MSC COST", totalMscCost],
-              ["INSTALLATION COST (" + laborPercentage + "%)", laborCost],
-              // ["PROFIT (LIMPYU)", profitLimpyu],
-            ].map(([label, amount], index) => (
-              <View
-                key={String(label)}
-                className={`flex-row items-center justify-between px-3 py-3 ${
-                  index === 2 ? "bg-green-50" : "bg-gray-50"
-                }`}
-              >
-                <Text className="flex-1 text-xs font-rubik-bold text-gray-700">
-                  {label}
+        {showAdditionalCostDetails && (
+          <>
+            <View className="mt-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
+              <View className="bg-gray-800 px-4 py-4">
+                <Text className="text-lg font-rubik-bold text-white">
+                  MISCELLANEOUS EXPENSES
                 </Text>
-                <Text className="text-sm font-rubik-bold text-gray-900">
-                  ₱
-                  {Number(amount).toLocaleString("en-PH", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                <Text className="mt-1 text-xs text-gray-300">
+                  Project cost breakdown and computation
                 </Text>
               </View>
-            ))}
 
-            <View className="flex-row items-center justify-between border-t-2 border-gray-300 bg-gray-800 px-3 py-4">
-              <Text className="flex-1 text-sm font-rubik-bold text-white">
-                FINAL PROJECT COST
-              </Text>
-              <Text className="text-lg font-rubik-bold text-white">
-                ₱
-                {finalProjectCost.toLocaleString("en-PH", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </Text>
-            </View>
-          </View>
-        </View>
+              <View className="flex-row border-b border-gray-200 bg-gray-100 px-4 py-3">
+                <Text className="flex-1 text-xs font-rubik-bold text-gray-600">
+                  DESCRIPTION
+                </Text>
+                <Text className="w-32 text-right text-xs font-rubik-bold text-gray-600">
+                  AMOUNT (₱)
+                </Text>
+              </View>
 
-        {/* MANPOWER & MAINTENANCE COST */}
-        <View className="mt-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
-          <View className="bg-gray-800 px-4 py-4">
-            <Text className="text-lg font-rubik-bold text-white">
-              MANPOWER & MAINTENANCE COST
-            </Text>
-            <Text className="mt-1 text-xs text-gray-300">
-              Manpower, labor and maintenance breakdown
-            </Text>
-          </View>
+              {miscellaneousRows.map((item, index) => (
+                <View
+                  key={index}
+                  className="flex-row items-center border-b border-gray-100 px-4 py-2"
+                >
+                  <TextInput
+                    value={item.description}
+                    onChangeText={(value) =>
+                      setMiscellaneousRows((prev) =>
+                        prev.map((row, i) =>
+                          i === index ? { ...row, description: value } : row,
+                        ),
+                      )
+                    }
+                    placeholder="Description"
+                    className="flex-1 py-2 text-sm text-gray-800"
+                  />
 
-          <View className="px-4 pt-4">
-            <Text className="mb-3 font-rubik-bold text-green-700">
-              Manpower Cost & Maintenance
-            </Text>
+                  <TextInput
+                    value={item.amount}
+                    onChangeText={(value) =>
+                      setMiscellaneousRows((prev) =>
+                        prev.map((row, i) =>
+                          i === index ? { ...row, amount: value } : row,
+                        ),
+                      )
+                    }
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                    className="w-24 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-right text-sm font-rubik-medium text-gray-800"
+                  />
 
-            <ScrollView horizontal showsHorizontalScrollIndicator>
-              <View>
-                <View className="flex-row bg-gray-100">
-                  {["Skilled", "Pax", "Rate", "Days", "Total", "Total"].map(
-                    (header, index) => (
-                      <Text
-                        key={index}
-                        className="border border-gray-200 p-2 text-center text-xs font-rubik-bold text-gray-600"
-                        style={{ width: 105 }}
-                      >
-                        {header}
-                      </Text>
-                    ),
-                  )}
-                </View>
-                {manpowerRows.map((row, rowIndex) => {
-                  const rowColor = rowIndex % 2 === 0 ? "#F3F4F6" : "#FFFFFF";
-                  const total1 = calculateManpowerTotal1(row);
-
-                  return (
+                  <TouchableOpacity
+                    onPress={() =>
+                      setMiscellaneousRows((prev) =>
+                        prev.map((row, i) =>
+                          i === index
+                            ? { ...row, included: !row.included }
+                            : row,
+                        ),
+                      )
+                    }
+                    className="ml-3 flex-row items-center"
+                    activeOpacity={0.7}
+                  >
                     <View
-                      key={rowIndex}
-                      className="flex-row"
-                      style={{ backgroundColor: rowColor }}
+                      className={`h-5 w-5 items-center justify-center rounded border ${
+                        item.included
+                          ? "border-green-600 bg-green-600"
+                          : "border-gray-400 bg-white"
+                      }`}
                     >
-                      {row.map((cell, cellIndex) => {
-                        const isOvertimeBudget = row[0]
-                          ?.toLowerCase()
-                          .includes("overtime budget");
+                      {item.included && (
+                        <Text className="text-xs font-bold text-white">✓</Text>
+                      )}
+                    </View>
 
-                        const isTotal1 = cellIndex === 4;
+                    <Text
+                      className={`ml-1 text-xs ${
+                        item.included ? "text-green-700" : "text-gray-500"
+                      }`}
+                    >
+                      {item.included ? "Included" : "Excluded"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ))}
+              <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
+                <View className="flex-1">
+                  <Text className="text-xs font-rubik-bold text-gray-700">
+                    INSTALLATION COST
+                  </Text>
+                  <Text className="text-xs text-gray-500">
+                    ( Material Cost × Percentage)
+                  </Text>
+                </View>
 
-                        // Automatically calculated Total 1, except Overtime Budget
-                        if (isTotal1 && !isOvertimeBudget) {
-                          return (
+                <View className="flex-row items-center">
+                  <TextInput
+                    value={laborPercentage}
+                    onChangeText={setLaborPercentage}
+                    keyboardType="decimal-pad"
+                    className="w-16 rounded-lg border border-gray-300 bg-white px-2 py-2 text-center text-sm font-rubik-bold"
+                  />
+                  <Text className="ml-1 font-rubik-bold text-gray-700">%</Text>
+                </View>
+              </View>
+
+              <View className="flex-row gap-2 p-3">
+                <TouchableOpacity
+                  onPress={() =>
+                    setMiscellaneousRows((prev) => [
+                      ...prev,
+                      { description: "", amount: "", included: true },
+                    ])
+                  }
+                  className="flex-1 rounded-lg bg-green-700 py-3"
+                >
+                  <Text className="text-center text-sm font-rubik-bold text-white">
+                    + Add Row
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() =>
+                    setMiscellaneousRows((prev) =>
+                      prev.length > 4 ? prev.slice(0, -1) : prev,
+                    )
+                  }
+                  className="flex-1 rounded-lg bg-red-600 py-3"
+                >
+                  <Text className="text-center text-sm font-rubik-bold text-white">
+                    Remove Row
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
+                {[
+                  ["TOTAL MSC COST", totalMscCost],
+                  ["INSTALLATION COST (" + laborPercentage + "%)", laborCost],
+                  // ["PROFIT (LIMPYU)", profitLimpyu],
+                ].map(([label, amount], index) => (
+                  <View
+                    key={String(label)}
+                    className={`flex-row items-center justify-between px-3 py-3 ${
+                      index === 2 ? "bg-green-50" : "bg-gray-50"
+                    }`}
+                  >
+                    <Text className="flex-1 text-xs font-rubik-bold text-gray-700">
+                      {label}
+                    </Text>
+                    <Text className="text-sm font-rubik-bold text-gray-900">
+                      ₱
+                      {Number(amount).toLocaleString("en-PH", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </Text>
+                  </View>
+                ))}
+
+                <View className="flex-row items-center justify-between border-t-2 border-gray-300 bg-gray-800 px-3 py-4">
+                  <Text className="flex-1 text-sm font-rubik-bold text-white">
+                    FINAL PROJECT COST
+                  </Text>
+                  <Text className="text-lg font-rubik-bold text-white">
+                    ₱
+                    {finalProjectCost.toLocaleString("en-PH", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* MANPOWER & MAINTENANCE COST */}
+            <View className="mt-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
+              <View className="bg-gray-800 px-4 py-4">
+                <Text className="text-lg font-rubik-bold text-white">
+                  MANPOWER & MAINTENANCE COST
+                </Text>
+                <Text className="mt-1 text-xs text-gray-300">
+                  Manpower, labor and maintenance breakdown
+                </Text>
+              </View>
+
+              <View className="px-4 pt-4">
+                <Text className="mb-3 font-rubik-bold text-green-700">
+                  Manpower Cost & Maintenance
+                </Text>
+
+                <ScrollView horizontal showsHorizontalScrollIndicator>
+                  <View>
+                    <View className="flex-row bg-gray-100">
+                      {[
+                        "Skilled",
+                        "Pax",
+                        "Rate",
+                        "Days",
+                        "Total1",
+                        "Total2",
+                      ].map((header, index) => (
+                        <Text
+                          key={index}
+                          className="border border-gray-200 p-2 text-center text-xs font-rubik-bold text-gray-600"
+                          style={{ width: 105 }}
+                        >
+                          {header}
+                        </Text>
+                      ))}
+                    </View>
+                    {manpowerRows.map((row, rowIndex) => {
+                      const rowColor =
+                        rowIndex % 2 === 0 ? "#F3F4F6" : "#FFFFFF";
+                      const total1 = calculateManpowerTotal1(row);
+
+                      return (
+                        <View
+                          key={rowIndex}
+                          className="flex-row"
+                          style={{ backgroundColor: rowColor }}
+                        >
+                          {row.map((cell, cellIndex) => {
+                            const isOvertimeBudget = row[0]
+                              ?.toLowerCase()
+                              .includes("overtime budget");
+
+                            const isTotal1 = cellIndex === 4;
+
+                            // Automatically calculated Total 1, except Overtime Budget
+                            if (isTotal1 && !isOvertimeBudget) {
+                              return (
+                                <TextInput
+                                  key={cellIndex}
+                                  value={cell}
+                                  onChangeText={(value) =>
+                                    updateManpowerCell(
+                                      rowIndex,
+                                      cellIndex,
+                                      value,
+                                    )
+                                  }
+                                  placeholder="Enter value"
+                                  placeholderTextColor="#999"
+                                  keyboardType={
+                                    [1, 2, 3, 4, 5].includes(cellIndex)
+                                      ? "decimal-pad"
+                                      : "default"
+                                  }
+                                  className="border border-gray-200 px-2 py-2 text-sm text-gray-800"
+                                  style={{
+                                    width: 105,
+                                    minHeight: 48,
+                                    backgroundColor: rowColor,
+                                  }}
+                                />
+                              );
+                            }
+
+                            // Overtime Budget Total 1 remains manually editable
+                            return (
+                              <TextInput
+                                key={cellIndex}
+                                value={cell}
+                                onChangeText={(value) =>
+                                  updateManpowerCell(rowIndex, cellIndex, value)
+                                }
+                                placeholder="Enter value"
+                                placeholderTextColor="#999"
+                                keyboardType={
+                                  [1, 2, 3, 4, 5].includes(cellIndex)
+                                    ? "decimal-pad"
+                                    : "default"
+                                }
+                                className="border border-gray-200 px-2 py-2 text-sm text-gray-800"
+                                style={{
+                                  width: 105,
+                                  minHeight: 48,
+                                  backgroundColor: rowColor,
+                                }}
+                              />
+                            );
+                          })}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </View>
+              <TouchableOpacity
+                onPress={() => setManpowerTableVisible(true)}
+                className="mt-3 rounded-lg bg-blue-600 p-3"
+              >
+                <Text className="text-center font-semibold text-white">
+                  View Full Manpower Table
+                </Text>
+              </TouchableOpacity>
+
+              <View className="flex-row gap-2 p-3">
+                <TouchableOpacity
+                  onPress={() =>
+                    setManpowerRows([
+                      ...manpowerRows,
+                      ["", "1", "", "1", "", ""],
+                    ])
+                  }
+                  className="flex-1 rounded-lg bg-green-700 py-3"
+                >
+                  <Text className="text-center text-sm font-rubik-bold text-white">
+                    + Add Row
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => setManpowerRows(manpowerRows.slice(0, -1))}
+                  disabled={manpowerRows.length <= 1}
+                  className="flex-1 rounded-lg bg-red-600 py-3"
+                >
+                  <Text className="text-center text-sm font-rubik-bold text-white">
+                    Remove Row
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
+                <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
+                  <Text className="text-xs font-rubik-bold text-gray-700">
+                    TOTAL 1
+                  </Text>
+                  <Text className="text-sm font-rubik-bold text-gray-900">
+                    {peso(manpowerTotal1)}
+                  </Text>
+                </View>
+
+                <View className="flex-row items-center justify-between border-t border-gray-200 bg-green-50 px-3 py-3">
+                  <Text className="text-xs font-rubik-bold text-gray-700">
+                    TOTAL 2
+                  </Text>
+                  <Text className="text-sm font-rubik-bold text-green-700">
+                    {peso(manpowerTotal2)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* TRAVEL EXPENSES */}
+            <View className="mt-5 mb-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
+              <View className="bg-gray-800 px-4 py-4">
+                <Text className="text-lg font-rubik-bold text-white">
+                  TRAVEL EXPENSES
+                </Text>
+                <Text className="mt-1 text-xs text-gray-300">
+                  Transportation, gasoline and lodging breakdown
+                </Text>
+              </View>
+
+              <View className="p-4">
+                <ScrollView horizontal showsHorizontalScrollIndicator>
+                  <View>
+                    <View className="flex-row bg-gray-100">
+                      {["Date", "Day", "Activity", "Gasoline", "Lodging"].map(
+                        (header, index) => (
+                          <Text
+                            key={index}
+                            className="border border-gray-200 p-2 text-center text-xs font-rubik-bold text-gray-600"
+                            style={{ width: 125 }}
+                          >
+                            {header}
+                          </Text>
+                        ),
+                      )}
+                    </View>
+
+                    {travelRows.map((row, rowIndex) => {
+                      const rowColor =
+                        rowIndex % 2 === 0 ? "#F3F4F6" : "#FFFFFF";
+
+                      return (
+                        <View
+                          key={rowIndex}
+                          className="flex-row"
+                          style={{ backgroundColor: rowColor }}
+                        >
+                          {row.map((cell, cellIndex) => (
                             <TextInput
                               key={cellIndex}
                               value={cell}
                               onChangeText={(value) =>
-                                updateManpowerCell(rowIndex, cellIndex, value)
+                                updateTravelCell(rowIndex, cellIndex, value)
                               }
                               placeholder="Enter value"
                               placeholderTextColor="#999"
                               keyboardType={
-                                [1, 2, 3, 4, 5].includes(cellIndex)
+                                [3, 4].includes(cellIndex)
                                   ? "decimal-pad"
                                   : "default"
                               }
                               className="border border-gray-200 px-2 py-2 text-sm text-gray-800"
                               style={{
-                                width: 105,
+                                width: 125,
                                 minHeight: 48,
                                 backgroundColor: rowColor,
                               }}
                             />
-                          );
-                        }
-
-                        // Overtime Budget Total 1 remains manually editable
-                        return (
-                          <TextInput
-                            key={cellIndex}
-                            value={cell}
-                            onChangeText={(value) =>
-                              updateManpowerCell(rowIndex, cellIndex, value)
-                            }
-                            placeholder="Enter value"
-                            placeholderTextColor="#999"
-                            keyboardType={
-                              [1, 2, 3, 4, 5].includes(cellIndex)
-                                ? "decimal-pad"
-                                : "default"
-                            }
-                            className="border border-gray-200 px-2 py-2 text-sm text-gray-800"
-                            style={{
-                              width: 105,
-                              minHeight: 48,
-                              backgroundColor: rowColor,
-                            }}
-                          />
-                        );
-                      })}
-                    </View>
-                  );
-                })}
+                          ))}
+                        </View>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
               </View>
-            </ScrollView>
-          </View>
-          <TouchableOpacity
-            onPress={() => setManpowerTableVisible(true)}
-            className="mt-3 rounded-lg bg-blue-600 p-3"
-          >
-            <Text className="text-center font-semibold text-white">
-              View Full Manpower Table
-            </Text>
-          </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setTravelTableVisible(true)}
+                className="mt-3 rounded-lg bg-blue-600 p-3"
+              >
+                <Text className="text-center font-semibold text-white">
+                  View Full Travel Table
+                </Text>
+              </TouchableOpacity>
 
-          <View className="flex-row gap-2 p-3">
-            <TouchableOpacity
-              onPress={() =>
-                setManpowerRows([...manpowerRows, ["", "1", "", "1", "", ""]])
-              }
-              className="flex-1 rounded-lg bg-green-700 py-3"
-            >
-              <Text className="text-center text-sm font-rubik-bold text-white">
-                + Add Row
-              </Text>
-            </TouchableOpacity>
+              <View className="flex-row gap-2 p-3">
+                <TouchableOpacity
+                  onPress={() =>
+                    setTravelRows([...travelRows, ["", "", "", "", ""]])
+                  }
+                  className="flex-1 rounded-lg bg-green-700 py-3"
+                >
+                  <Text className="text-center text-sm font-rubik-bold text-white">
+                    + Add Row
+                  </Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => setManpowerRows(manpowerRows.slice(0, -1))}
-              disabled={manpowerRows.length <= 1}
-              className="flex-1 rounded-lg bg-red-600 py-3"
-            >
-              <Text className="text-center text-sm font-rubik-bold text-white">
-                Remove Row
-              </Text>
-            </TouchableOpacity>
-          </View>
+                <TouchableOpacity
+                  onPress={() => setTravelRows(travelRows.slice(0, -1))}
+                  disabled={travelRows.length <= 1}
+                  className="flex-1 rounded-lg bg-red-600 py-3"
+                >
+                  <Text className="text-center text-sm font-rubik-bold text-white">
+                    Remove Row
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-          <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
-            <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
-              <Text className="text-xs font-rubik-bold text-gray-700">
-                TOTAL 1
-              </Text>
-              <Text className="text-sm font-rubik-bold text-gray-900">
-                {peso(manpowerTotal1)}
-              </Text>
-            </View>
-
-            <View className="flex-row items-center justify-between border-t border-gray-200 bg-green-50 px-3 py-3">
-              <Text className="text-xs font-rubik-bold text-gray-700">
-                TOTAL 2
-              </Text>
-              <Text className="text-sm font-rubik-bold text-green-700">
-                {peso(manpowerTotal2)}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {/* TRAVEL EXPENSES */}
-        <View className="mt-5 mb-5 overflow-hidden rounded-xl border border-gray-200 bg-white">
-          <View className="bg-gray-800 px-4 py-4">
-            <Text className="text-lg font-rubik-bold text-white">
-              TRAVEL EXPENSES
-            </Text>
-            <Text className="mt-1 text-xs text-gray-300">
-              Transportation, gasoline and lodging breakdown
-            </Text>
-          </View>
-
-          <View className="p-4">
-            <ScrollView horizontal showsHorizontalScrollIndicator>
-              <View>
-                <View className="flex-row bg-gray-100">
-                  {["Date", "Day", "Activity", "Gasoline", "Lodging"].map(
-                    (header, index) => (
-                      <Text
-                        key={index}
-                        className="border border-gray-200 p-2 text-center text-xs font-rubik-bold text-gray-600"
-                        style={{ width: 125 }}
-                      >
-                        {header}
-                      </Text>
-                    ),
-                  )}
+              <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
+                <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
+                  <Text className="text-xs font-rubik-bold text-gray-700">
+                    GASOLINE TOTAL
+                  </Text>
+                  <Text className="text-sm font-rubik-bold text-gray-900">
+                    {peso(gasolineTotal)}
+                  </Text>
                 </View>
 
-                {travelRows.map((row, rowIndex) => {
-                  const rowColor = rowIndex % 2 === 0 ? "#F3F4F6" : "#FFFFFF";
+                <View className="flex-row items-center justify-between border-t border-gray-200 bg-gray-50 px-3 py-3">
+                  <Text className="text-xs font-rubik-bold text-gray-700">
+                    LODGING TOTAL
+                  </Text>
+                  <Text className="text-sm font-rubik-bold text-gray-900">
+                    {peso(lodgingTotal)}
+                  </Text>
+                </View>
 
-                  return (
-                    <View
-                      key={rowIndex}
-                      className="flex-row"
-                      style={{ backgroundColor: rowColor }}
-                    >
-                      {row.map((cell, cellIndex) => (
-                        <TextInput
-                          key={cellIndex}
-                          value={cell}
-                          onChangeText={(value) =>
-                            updateTravelCell(rowIndex, cellIndex, value)
-                          }
-                          placeholder="Enter value"
-                          placeholderTextColor="#999"
-                          keyboardType={
-                            [3, 4].includes(cellIndex)
-                              ? "decimal-pad"
-                              : "default"
-                          }
-                          className="border border-gray-200 px-2 py-2 text-sm text-gray-800"
-                          style={{
-                            width: 125,
-                            minHeight: 48,
-                            backgroundColor: rowColor,
-                          }}
-                        />
-                      ))}
-                    </View>
-                  );
-                })}
+                <View className="flex-row items-center justify-between border-t-2 border-gray-300 bg-gray-800 px-3 py-4">
+                  <Text className="flex-1 text-sm font-rubik-bold text-white">
+                    TRAVEL EXPENSES TOTAL
+                  </Text>
+                  <Text className="text-lg font-rubik-bold text-white">
+                    {peso(gasolineTotal + lodgingTotal)}
+                  </Text>
+                </View>
               </View>
-            </ScrollView>
-          </View>
-          <TouchableOpacity
-            onPress={() => setTravelTableVisible(true)}
-            className="mt-3 rounded-lg bg-blue-600 p-3"
-          >
-            <Text className="text-center font-semibold text-white">
-              View Full Travel Table
-            </Text>
-          </TouchableOpacity>
-
-          <View className="flex-row gap-2 p-3">
-            <TouchableOpacity
-              onPress={() =>
-                setTravelRows([...travelRows, ["", "", "", "", ""]])
-              }
-              className="flex-1 rounded-lg bg-green-700 py-3"
-            >
-              <Text className="text-center text-sm font-rubik-bold text-white">
-                + Add Row
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setTravelRows(travelRows.slice(0, -1))}
-              disabled={travelRows.length <= 1}
-              className="flex-1 rounded-lg bg-red-600 py-3"
-            >
-              <Text className="text-center text-sm font-rubik-bold text-white">
-                Remove Row
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
-            <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
-              <Text className="text-xs font-rubik-bold text-gray-700">
-                GASOLINE TOTAL
-              </Text>
-              <Text className="text-sm font-rubik-bold text-gray-900">
-                {peso(gasolineTotal)}
-              </Text>
             </View>
-
-            <View className="flex-row items-center justify-between border-t border-gray-200 bg-gray-50 px-3 py-3">
-              <Text className="text-xs font-rubik-bold text-gray-700">
-                LODGING TOTAL
-              </Text>
-              <Text className="text-sm font-rubik-bold text-gray-900">
-                {peso(lodgingTotal)}
-              </Text>
-            </View>
-
-            <View className="flex-row items-center justify-between border-t-2 border-gray-300 bg-gray-800 px-3 py-4">
-              <Text className="flex-1 text-sm font-rubik-bold text-white">
-                TRAVEL EXPENSES TOTAL
-              </Text>
-              <Text className="text-lg font-rubik-bold text-white">
-                {peso(gasolineTotal + lodgingTotal)}
-              </Text>
-            </View>
-          </View>
-        </View>
+          </>
+        )}
       </ScrollView>
 
       {/* MANPOWER TABLE MODAL */}

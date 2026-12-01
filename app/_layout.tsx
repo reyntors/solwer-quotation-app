@@ -1,8 +1,8 @@
-import { SplashScreen, Stack } from "expo-router";
-import "./globals.css";
+import { GlobalProvider } from "@/lib/global-provider";
 import { useFonts } from "expo-font";
+import { SplashScreen, Stack } from "expo-router";
 import { useEffect } from "react";
-import {GlobalProvider} from "@/lib/global-provider";
+import "./globals.css";
 
 // Keep splash screen visible until fonts are loaded
 SplashScreen.preventAutoHideAsync();
@@ -26,8 +26,8 @@ export default function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
-  <GlobalProvider>
-  <Stack screenOptions={{ headerShown: false }}/>
-  </GlobalProvider>
+    <GlobalProvider>
+      <Stack screenOptions={{ headerShown: false }} />
+    </GlobalProvider>
   );
 }
