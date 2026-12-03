@@ -114,6 +114,8 @@ const escapeHtml = (value: string) =>
 export default function SolwerQuotation() {
   const { user } = useGlobalContext();
 
+  const [includeProjectCostInPDF, setIncludeProjectCostInPDF] = useState(true);
+
   const [showAdditionalCostDetails, setShowAdditionalCostDetails] =
     useState(true);
 
@@ -159,10 +161,10 @@ export default function SolwerQuotation() {
   const [laborPercentage, setLaborPercentage] = useState("40");
 
   const [miscellaneousRows, setMiscellaneousRows] = useState([
-    { description: "Manpower Cost", amount: "", included: true },
+    { description: "Labor Cost", amount: "", included: true },
     { description: "Shipping Expense", amount: "", included: true },
-    { description: "Workmanship", amount: "", included: true },
-    { description: "Build Apparatus", amount: "", included: true },
+    { description: "Engineering & Design", amount: "", included: true },
+    { description: "Testing & Commissioning ", amount: "", included: true },
   ]);
 
   const [manpowerRows, setManpowerRows] = useState([
@@ -266,6 +268,10 @@ export default function SolwerQuotation() {
   const [customerName, setCustomerName] = useState("");
   const [customerContact, setCustomerContact] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
+
+  const [projectCostType, setProjectCostType] = useState<
+    "VAT_EX" | "VAT_INCLUSIVE"
+  >("VAT_EX");
 
   const fetchQuotationData = useCallback(async () => {
     if (!user?.$id) {
@@ -398,15 +404,6 @@ export default function SolwerQuotation() {
 
   // const shipping = Math.max(0, Number(shippingFee) || 0);
   const grandTotal = subtotal;
-
-  const MATERIAL_CATEGORIES = [
-    "SOLAR MAIN COMPONENTS",
-    "SOLAR PANEL SETUP",
-    "BATTERY SETUP",
-    "DISTRIBUTION BOX SETUP",
-    "GROUNDING SYSTEM",
-    "MISCELLANEOUS",
-  ];
 
   const getAmount = (value: string) => {
     const parsed = Number(value.replace(/,/g, ""));
@@ -826,7 +823,7 @@ export default function SolwerQuotation() {
 
             <div>
               <div class="quotation-title">
-  ${escapeHtml(selectedSetup)} HYBRID QUOTATION
+  QUOTATION
 </div>
               <div class="meta">
                 <b>Quotation No:</b> ${quotationNumber}<br />
@@ -870,19 +867,16 @@ export default function SolwerQuotation() {
   </tbody>
 </table>
 <table class="summary">
-  <tr>
-    <td>Subtotal</td>
-    <td class="number">${formatCurrency(subtotal)}</td>
-  </tr>
+ 
 
-  <tr class="grand-total">
+  <tr>
     <td>MATERIAL COST</td>
     <td class="number">${formatCurrency(grandTotal)}</td>
   </tr>
 
-  ${
-    includedMiscellaneousRows.length > 0
-      ? `
+    ${
+      includedMiscellaneousRows.length > 0
+        ? `
       
        
         <tbody>
@@ -890,13 +884,21 @@ export default function SolwerQuotation() {
         </tbody>
      
     `
-      : ""
-  }
+        : ""
+    }
 
+ ${
+   includeProjectCostInPDF
+     ? `
   <tr class="grand-total">
-    <td>FINAL PROJECT COST</td>
-    <td class="number">${formatCurrency(finalProjectCost)}</td>
+    <td>${displayedProjectCostLabel}</td>
+    <td class="number">
+      ${formatCurrency(displayedProjectCost)}
+    </td>
   </tr>
+`
+     : ""
+ }
 </table>
 
 
@@ -1003,6 +1005,16 @@ export default function SolwerQuotation() {
   const laborRate = getAmount(laborPercentage) / 100;
   const laborCost = grandTotal * laborRate;
   const finalProjectCost = grandTotal + totalMscCost + laborCost;
+
+  const vatInclusiveProjectCost = finalProjectCost * 1.12;
+
+  const displayedProjectCost =
+    projectCostType === "VAT_EX" ? finalProjectCost : vatInclusiveProjectCost;
+
+  const displayedProjectCostLabel =
+    projectCostType === "VAT_EX"
+      ? "TOTAL PROJECT COST (VAT-EX)"
+      : "TOTAL PROJECT COST (12% VAT)";
 
   return (
     <SafeAreaView className="flex-1 bg-white">
@@ -1243,22 +1255,99 @@ export default function SolwerQuotation() {
             </Text>
           </View>
 
-          <View className="flex-row justify-between border-t border-gray-200 bg-gray-50 px-4 py-3">
+          {/* <View className="flex-row justify-between border-t border-gray-200 bg-gray-50 px-4 py-3">
             <Text className="font-rubik-medium text-gray-700">
               Installation Cost ({laborPercentage}%)
             </Text>
             <Text className="font-rubik-bold text-gray-900">
               {formatCurrency(laborCost)}
             </Text>
-          </View>
+          </View> */}
 
-          <View className="flex-row justify-between border-t-2 border-green-700 bg-green-700 px-4 py-4">
-            <Text className="flex-1 font-rubik-bold text-white">
-              FINAL PROJECT COST
+          <View className="border-t-2 border-green-700 bg-green-700 px-4 py-4">
+            <Text className="mb-3 font-rubik-bold text-white">
+              SELECT PROJECT COST
             </Text>
-            <Text className="font-rubik-bold text-white">
-              {formatCurrency(finalProjectCost)}
-            </Text>
+
+            {/* VAT-EX */}
+            <TouchableOpacity
+              onPress={() => setProjectCostType("VAT_EX")}
+              className="mb-3 flex-row items-center"
+              activeOpacity={0.7}
+            >
+              <View
+                className={`mr-3 h-5 w-5 items-center justify-center rounded-full border-2 ${
+                  projectCostType === "VAT_EX"
+                    ? "border-white"
+                    : "border-white/60"
+                }`}
+              >
+                {projectCostType === "VAT_EX" && (
+                  <View className="h-2.5 w-2.5 rounded-full bg-white" />
+                )}
+              </View>
+
+              <Text className="flex-1 font-rubik-medium text-white">
+                TOTAL PROJECT COST (VAT-EX)
+              </Text>
+            </TouchableOpacity>
+
+            {/* VAT-INCLUSIVE */}
+            <TouchableOpacity
+              onPress={() => setProjectCostType("VAT_INCLUSIVE")}
+              className="mb-4 flex-row items-center"
+              activeOpacity={0.7}
+            >
+              <View
+                className={`mr-3 h-5 w-5 items-center justify-center rounded-full border-2 ${
+                  projectCostType === "VAT_INCLUSIVE"
+                    ? "border-white"
+                    : "border-white/60"
+                }`}
+              >
+                {projectCostType === "VAT_INCLUSIVE" && (
+                  <View className="h-2.5 w-2.5 rounded-full bg-white" />
+                )}
+              </View>
+
+              <Text className="flex-1 font-rubik-medium text-white">
+                TOTAL PROJECT COST (12% VAT)
+              </Text>
+            </TouchableOpacity>
+
+            {/* SELECTED PROJECT COST */}
+            <View className="border-t border-white/40 pt-3">
+              <Text className="text-right text-xl font-rubik-bold text-white">
+                {formatCurrency(displayedProjectCost)}
+              </Text>
+            </View>
+
+            {/* INCLUDE IN PDF CHECKBOX */}
+            <TouchableOpacity
+              onPress={() =>
+                setIncludeProjectCostInPDF((previous) => !previous)
+              }
+              className="mt-4 flex-row items-center border-t border-white/40 pt-3"
+              activeOpacity={0.7}
+            >
+              <View
+                className={`mr-3 h-5 w-5 items-center justify-center rounded border-2 ${
+                  includeProjectCostInPDF
+                    ? "border-white bg-white"
+                    : "border-white/70"
+                }`}
+              >
+                {includeProjectCostInPDF && (
+                  <Text className="text-xs font-rubik-bold text-green-700">
+                    ✓
+                  </Text>
+                )}
+              </View>
+
+              <Text className="flex-1 font-rubik-medium text-white">
+                Include Total Project Cost in PDF
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -1387,9 +1476,9 @@ export default function SolwerQuotation() {
               ))}
               <View className="flex-row items-center justify-between bg-gray-50 px-3 py-3">
                 <View className="flex-1">
-                  <Text className="text-xs font-rubik-bold text-gray-700">
+                  {/* <Text className="text-xs font-rubik-bold text-gray-700">
                     INSTALLATION COST
-                  </Text>
+                  </Text> */}
                   <Text className="text-xs text-gray-500">
                     ( Material Cost × Percentage)
                   </Text>
@@ -1438,7 +1527,7 @@ export default function SolwerQuotation() {
               <View className="mx-4 mb-4 overflow-hidden rounded-lg border border-gray-200">
                 {[
                   ["TOTAL MSC COST", totalMscCost],
-                  ["INSTALLATION COST (" + laborPercentage + "%)", laborCost],
+                  // ["INSTALLATION COST (" + laborPercentage + "%)", laborCost],
                   // ["PROFIT (LIMPYU)", profitLimpyu],
                 ].map(([label, amount], index) => (
                   <View
@@ -1462,11 +1551,11 @@ export default function SolwerQuotation() {
 
                 <View className="flex-row items-center justify-between border-t-2 border-gray-300 bg-gray-800 px-3 py-4">
                   <Text className="flex-1 text-sm font-rubik-bold text-white">
-                    FINAL PROJECT COST
+                    {displayedProjectCostLabel}
                   </Text>
                   <Text className="text-lg font-rubik-bold text-white">
                     ₱
-                    {finalProjectCost.toLocaleString("en-PH", {
+                    {displayedProjectCost.toLocaleString("en-PH", {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}
